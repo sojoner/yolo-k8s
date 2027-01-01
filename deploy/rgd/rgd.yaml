@@ -10,7 +10,7 @@ spec:
       model: string | default="yolo26n" enum="yolo26n,yolo26s,yolo26m" description="Weights to load, all are in the image"
       replicas: integer | default=1 minimum=1 maximum=8 description="Most pods to run at once, none run while idle"
       gpus: integer | default=1 minimum=0 maximum=1 description="Time-sliced GPU shares per pod, 0 runs on the CPU"
-      vramGib: integer | default=1 minimum=1 maximum=15 description="GPU memory to reserve per pod, every model peaks below 600 MiB"
+      vramGib: integer | default=1 minimum=1 maximum=15 description="GPU memory to reserve per pod, also the limit the app keeps to. 1 is enough for every model"
       runtimeClassName: string | default="nvidia"
       memory: string | default="6Gi" description="Memory limit per pod"
       idleTimeout: string | default="10m" pattern="^[0-9]+m$" description="Stop and free the GPU this long after the last request. Must be longer than a cold start"
@@ -63,6 +63,7 @@ spec:
                   env:
                     - {name: MODEL, value: "${schema.spec.model}"}
                     - {name: DEVICE, value: "${schema.spec.gpus > 0 ? '0' : 'cpu'}"}
+                    - {name: VRAM_GIB, value: "${string(schema.spec.vramGib)}"}
                     - {name: BASE_PATH, value: "${schema.spec.ingress.path}"}
                   # Loading PyTorch and warming up the model takes a while.
                   startupProbe:

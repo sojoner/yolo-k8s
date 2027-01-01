@@ -1,11 +1,12 @@
 """HTTP API around the Ultralytics YOLO models for detection, segmentation and pose."""
 
 import os
-import threading
+from concurrent.futures import ThreadPoolExecutor
 from typing import Annotated, Literal
 
 import cv2
 import numpy as np
+import torch
 import yaml
 from fastapi import APIRouter, FastAPI, File, HTTPException, Query, Response
 from fastapi.responses import RedirectResponse
@@ -15,6 +16,8 @@ from ultralytics import YOLO, __version__
 MODEL = os.getenv("MODEL", "yolo26n")
 DEVICE = os.getenv("DEVICE", "cpu")  # "0" is the first GPU
 BASE_PATH = os.getenv("BASE_PATH", "").rstrip("/")
+VRAM_GIB = int(os.getenv("VRAM_GIB", "1"))  # GPU memory reserved for this pod
+CUDA_MIB = 304  # used by CUDA itself, outside PyTorch's control
 MAX_BYTES = 20 * 1024 * 1024
 
 Task = Literal["detect", "segment", "pose"]
@@ -26,12 +29,26 @@ KEYPOINTS = (
     "left_hip", "right_hip", "left_knee", "right_knee", "left_ankle", "right_ankle",
 )  # fmt: skip
 
+if DEVICE != "cpu":
+    # Stay within the reservation: PyTorch then reuses its cache instead of growing.
+    limit = (VRAM_GIB * 1024 - CUDA_MIB) * 1024**2
+    torch.cuda.set_per_process_memory_fraction(limit / torch.cuda.get_device_properties(0).total_memory)
 models = {task: YOLO(f"/models/{weights}.pt") for task, weights in WEIGHTS.items()}
-# Load and warm up before serving. A missing GPU stops the pod here
+
+
+def run(task: Task, image: np.ndarray, conf: float = 0.25):
+    # Half precision on the GPU; the CPU always uses full precision.
+    # The result moves to the CPU, so drawing it needs no GPU memory.
+    return models[task].predict(image, conf=conf, device=DEVICE, quantize=16, verbose=False)[0].cpu()
+
+
+# One thread for all inference: a YOLO predictor is not thread-safe, and every
+# thread that uses the GPU keeps buffers of its own there.
+worker = ThreadPoolExecutor(max_workers=1)
+# Warm up before serving. A missing GPU stops the pod here
 # instead of silently falling back to the CPU.
-for model in models.values():
-    model.predict(np.zeros((640, 640, 3), np.uint8), device=DEVICE, verbose=False)
-lock = threading.Lock()  # a YOLO predictor is not thread-safe
+for warm_up in WEIGHTS:
+    worker.submit(run, warm_up, np.zeros((640, 640, 3), np.uint8)).result()
 
 app = FastAPI(
     title="YOLO",
@@ -138,7 +155,7 @@ def info() -> Info:
     responses={
         200: {"content": {"image/jpeg": {"schema": {"type": "string", "format": "binary"}}}},
         400: {"model": Error, "description": "File is not a readable image"},
-        413: {"model": Error, "description": "Image is larger than 20 MiB"},
+        413: {"model": Error, "description": "Image is larger than 20 MiB, or needs too much GPU memory"},
     },
 )
 def predict(
@@ -158,8 +175,10 @@ def predict(
     image = cv2.imdecode(np.frombuffer(file, np.uint8), cv2.IMREAD_COLOR) if file else None
     if image is None:
         raise HTTPException(400, "File is not a readable image")
-    with lock:
-        result = models[task].predict(image, conf=conf, device=DEVICE, verbose=False)[0]
+    try:
+        result = worker.submit(run, task, image, conf).result()
+    except torch.OutOfMemoryError:
+        raise HTTPException(413, "Image needs too much GPU memory, send a smaller one") from None
     if output == "image":
         return Response(cv2.imencode(".jpg", result.plot())[1].tobytes(), media_type="image/jpeg")
     detections = result.summary()

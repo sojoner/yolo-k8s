@@ -32,7 +32,8 @@ There is no authentication: expose it on the tailnet only.
 ## GPU memory
 
 Each pod reserves 1 GiB of `homelab.dev/vram-gib` (`vramGib`), the budget defined
-in homelab-gitops. YOLO runs on demand: a request starts it, and it stops
+in homelab-gitops. The app keeps to it and answers 413 if an image needs more.
+YOLO runs on demand: a request starts it, and it stops
 10 minutes (`idleTimeout`) after the last one. The first request waits for the
 start, or longer if other services fill the budget. An update stops the old pod
 before the new one starts.
