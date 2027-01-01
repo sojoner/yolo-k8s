@@ -18,6 +18,7 @@ Flux on the Mac mini deploys it to bm4080.
     curl -F file=@street.jpg 'http://bm4080.taildf7067.ts.net/yolo/predict?output=image' -o out.jpg
 
 `/yolo/info` shows version, model and device. `/yolo/docs` has an upload form.
+Agents find the OpenAPI spec at `/yolo/openapi.yaml`; `/yolo` redirects to it.
 There is no authentication: expose it on the tailnet only.
 
 ## GPU memory
