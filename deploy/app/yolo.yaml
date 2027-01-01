@@ -4,4 +4,3 @@ metadata: {name: yolo, namespace: yolo}
 spec:
   image: ghcr.io/sojoner/yolo-k8s:v8.4.271-5
   model: yolo26m
-  idleTimeout: 1m
