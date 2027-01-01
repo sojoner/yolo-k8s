@@ -29,6 +29,18 @@ ADD --chmod=644 --checksum=sha256:646f8bc3fe0a656803d95c294f7852321748cb29d13466
     https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26s.pt /models/
 ADD --chmod=644 --checksum=sha256:401cea9ab23ad19246ff7744859816bc599f350e93c9dd30367b6f0a0745d0b7 \
     https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26m.pt /models/
+ADD --chmod=644 --checksum=sha256:361fbfabab285c3237700b6bb91d7ecfa602cd945fffda8dbe1242829b71e73f \
+    https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26n-seg.pt /models/
+ADD --chmod=644 --checksum=sha256:eb3bb8268828aeaf515cec23a4bfafd793944a86fe9af94ba7823609c14522a9 \
+    https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26n-pose.pt /models/
+ADD --chmod=644 --checksum=sha256:3da1d83e31caec96f9300eb4064f4f62882c133c7c264d63dfe61a7c197837a4 \
+    https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26s-seg.pt /models/
+ADD --chmod=644 --checksum=sha256:a083adb42303728ae14c4bd6bd56d80da46f82fb2564dbd6f31dcc92ea321646 \
+    https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26s-pose.pt /models/
+ADD --chmod=644 --checksum=sha256:16b636f04e8fb6a325b3370f22dc5e5535ff473e384f4d041fd28d788f6ee9f5 \
+    https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26m-seg.pt /models/
+ADD --chmod=644 --checksum=sha256:2fbf16367022256a226035695c5c389384c6706e8bb8ab8fcd0e7976f05443c4 \
+    https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26m-pose.pt /models/
 
 COPY app/main.py /app/
 WORKDIR /app

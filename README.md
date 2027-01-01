@@ -7,7 +7,7 @@ Flux on the Mac mini deploys it to bm4080.
 
 | Path | Content |
 |---|---|
-| `Dockerfile`, `app/` | Image: YOLO built from its release tag, weights n/s/m, FastAPI |
+| `Dockerfile`, `app/` | Image: YOLO built from its release tag, weights n/s/m for each task, FastAPI |
 | `deploy/rgd` | kro ResourceGraphDefinition `YoloService` |
 | `deploy/app` | Namespace and the `yolo` instance |
 | `deploy/flux` | Flux objects for the Mac mini cluster, including Traefik for bm4080 |
@@ -17,6 +17,13 @@ Flux on the Mac mini deploys it to bm4080.
 
     curl -F file=@street.jpg http://bm4080.taildf7067.ts.net/yolo/predict
     curl -F file=@street.jpg 'http://bm4080.taildf7067.ts.net/yolo/predict?output=image' -o out.jpg
+    curl -F file=@street.jpg 'http://bm4080.taildf7067.ts.net/yolo/predict?task=pose'
+
+| `task` | Result |
+|---|---|
+| `detect` (default) | Box, class and confidence of each object |
+| `segment` | The same, plus the outline of each object |
+| `pose` | People only, with 17 body keypoints each |
 
 `/yolo/info` shows version, model and device. `/yolo/docs` has an upload form.
 Agents find the OpenAPI spec at `/yolo/openapi.yaml`; `/yolo` redirects to it.
