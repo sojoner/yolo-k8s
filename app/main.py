@@ -37,7 +37,7 @@ def healthz():
 
 @api.get("/info")
 def info():
-    return {"ultralytics": __version__, "model": MODEL, "device": str(model.device), "classes": model.names}
+    return {"ultralytics": __version__, "model": MODEL, "device": str(model.predictor.device), "classes": model.names}
 
 
 @api.post("/predict")
