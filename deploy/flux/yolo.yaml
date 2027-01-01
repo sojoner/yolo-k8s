@@ -1,0 +1,44 @@
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata: {name: yolo-k8s, namespace: flux-system}
+spec:
+  interval: 1m
+  url: https://github.com/sojoner/yolo-k8s
+  ref: {branch: main}
+---
+# The RGD first: kro generates the YoloService CRD from it.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata: {name: yolo-rgd, namespace: flux-system}
+spec:
+  interval: 10m
+  prune: true
+  wait: true
+  timeout: 5m
+  dependsOn: [{name: kro}]
+  sourceRef: {kind: GitRepository, name: yolo-k8s}
+  path: ./deploy/rgd
+  kubeConfig: {secretRef: {name: bm4080-kubeconfig}}
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata: {name: yolo, namespace: flux-system}
+spec:
+  interval: 10m
+  prune: true
+  wait: true
+  timeout: 15m  # the first pull of the CUDA image is several GB
+  dependsOn: [{name: yolo-rgd}]
+  sourceRef: {kind: GitRepository, name: yolo-k8s}
+  path: ./deploy/app
+  kubeConfig: {secretRef: {name: bm4080-kubeconfig}}
+---
+# Keeps the objects in this folder in sync after the first manual apply.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata: {name: yolo-flux, namespace: flux-system}
+spec:
+  interval: 10m
+  prune: true
+  sourceRef: {kind: GitRepository, name: yolo-k8s}
+  path: ./deploy/flux

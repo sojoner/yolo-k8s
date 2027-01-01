@@ -1,0 +1,53 @@
+# yolo-k8s
+
+[Ultralytics YOLO](https://github.com/ultralytics/ultralytics) as an HTTP API on
+Kubernetes. kro turns one `YoloService` into a Deployment, Service and Ingress.
+Flux on the Mac mini deploys it to bm4080.
+
+| Path | Content |
+|---|---|
+| `Dockerfile`, `app/` | Image: YOLO built from its release tag, weights n/s/m, FastAPI |
+| `deploy/rgd` | kro ResourceGraphDefinition `YoloService` |
+| `deploy/app` | Namespace and the `yolo` instance |
+| `deploy/flux` | Flux objects for the Mac mini cluster, including Traefik for bm4080 |
+| `scripts` | Gateway that publishes the ingress on bm4080's Tailscale IP |
+
+## API
+
+    curl -F file=@street.jpg http://bm4080.taildf7067.ts.net/yolo/predict
+    curl -F file=@street.jpg 'http://bm4080.taildf7067.ts.net/yolo/predict?output=image' -o out.jpg
+
+`/yolo/info` shows version, model and device. `/yolo/docs` has an upload form.
+There is no authentication: expose it on the tailnet only.
+
+## Release
+
+Tags are the YOLO release plus a build number. Pushing one publishes
+`ghcr.io/sojoner/yolo-k8s:<tag>`:
+
+    git tag v8.4.271-1 && git push origin v8.4.271-1
+
+Then set the same tag in `deploy/app/yolo.yaml`.
+
+## Connect to Flux
+
+Everything is in this repository; homelab-gitops needs no change. It provides
+Flux, kro and the `bm4080-kubeconfig` secret. This repository and its GHCR
+package must be public, or Flux and bm4080 need credentials for them.
+
+Once, on the Mac mini cluster. Flux keeps the folder in sync from then on:
+
+    kubectl --context kind-ctrl apply -k deploy/flux
+
+Once, on bm4080, to publish Traefik as port 80 on the tailnet:
+
+    scripts/bm4080-ingress-gateway.sh
+
+## Test without a GPU
+
+Use `gpus: 0` and an existing `runtimeClassName`. The CUDA base image is
+amd64 only. For a small native CPU image:
+
+    docker build --build-arg BASE=python:3.13-slim -t yolo-k8s:test .
+
+YOLO is licensed under AGPL-3.0, and so is this image.
