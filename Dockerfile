@@ -42,13 +42,16 @@ ADD --chmod=644 --checksum=sha256:16b636f04e8fb6a325b3370f22dc5e5535ff473e384f4d
 ADD --chmod=644 --checksum=sha256:2fbf16367022256a226035695c5c389384c6706e8bb8ab8fcd0e7976f05443c4 \
     https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26m-pose.pt /models/
 
-COPY app/main.py /app/
 WORKDIR /app
 # Offline: no telemetry, update checks or package installs at run time.
 # All scratch files go to /tmp, so the root filesystem can be read-only.
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
     YOLO_OFFLINE=true YOLO_AUTOINSTALL=false \
     YOLO_CONFIG_DIR=/tmp MPLCONFIGDIR=/tmp HOME=/tmp
+# The API runs without PyTorch, so it cannot read the class names from the weights.
+RUN python -c "import json; from ultralytics import YOLO; json.dump(YOLO('/models/yolo26n.pt').names, open('classes.json', 'w'))"
+COPY app/*.py /app/
 USER 10001:10001
 EXPOSE 8000
-CMD ["python", "-m", "uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
+# The API. The same image runs the GPU worker with `python worker.py`.
+CMD ["python", "-m", "uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]

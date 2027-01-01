@@ -8,19 +8,20 @@ spec:
     spec:
       image: string | required=true description="Image built from this repository"
       model: string | default="yolo26n" enum="yolo26n,yolo26s,yolo26m" description="Weights to load, all are in the image"
-      replicas: integer | default=1 minimum=1 maximum=8 description="Most pods to run at once, none run while idle"
-      gpus: integer | default=1 minimum=0 maximum=1 description="Time-sliced GPU shares per pod, 0 runs on the CPU"
-      vramGib: integer | default=1 minimum=1 maximum=15 description="GPU memory to reserve per pod, also the limit the app keeps to. 1 is enough for every model"
+      replicas: integer | default=1 minimum=1 maximum=8 description="Most workers to run at once, none run while idle"
+      gpus: integer | default=1 minimum=0 maximum=1 description="Time-sliced GPU shares per worker, 0 runs on the CPU"
+      vramGib: integer | default=1 minimum=1 maximum=15 description="GPU memory to reserve per worker, also the limit the app keeps to. 1 is enough for every model"
       runtimeClassName: string | default="nvidia"
-      memory: string | default="6Gi" description="Memory limit per pod"
-      idleTimeout: string | default="10m" pattern="^[0-9]+m$" description="Stop and free the GPU this long after the last request. Must be longer than a cold start"
+      memory: string | default="6Gi" description="Memory limit per worker"
+      idleTimeout: string | default="1m" pattern="^[0-9]+m$" description="Stop the workers and free the GPU this long after the last job"
+      storage: string | default="5Gi" description="Volume for the queue and for results, which are kept for a day"
       ingress:
         enabled: boolean | default=true
         className: string | default="traefik"
         host: string | default="bm4080.taildf7067.ts.net"
         path: string | default="/yolo" pattern="^/[a-z0-9-]+$"
     status:
-      # 0 while idle; the next request starts a pod.
+      # Workers: 0 while idle; the next job starts one.
       availableReplicas: ${deployment.status.?availableReplicas.orValue(0)}
     additionalPrinterColumns:
       - {name: Model, type: string, jsonPath: .spec.model}
@@ -29,12 +30,96 @@ spec:
       - {name: Host, type: string, jsonPath: .spec.ingress.host}
       - {name: Path, type: string, jsonPath: .spec.ingress.path}
   resources:
+    - id: data
+      template:
+        apiVersion: v1
+        kind: PersistentVolumeClaim
+        metadata:
+          name: ${schema.metadata.name}-data
+          namespace: ${schema.metadata.namespace}
+        spec:
+          accessModes: [ReadWriteOnce]
+          resources: {requests: {storage: "${schema.spec.storage}"}}
+    # Takes requests and keeps the queue. Always on, without a GPU.
+    - id: api
+      readyWhen:
+        - ${api.status.?observedGeneration.orValue(0) == api.metadata.generation}
+        - ${api.status.?updatedReplicas.orValue(0) == api.spec.replicas}
+        - ${api.status.?availableReplicas.orValue(0) == api.spec.replicas}
+      template:
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata:
+          name: ${schema.metadata.name}-api
+          namespace: ${schema.metadata.namespace}
+          labels: {app.kubernetes.io/name: yolo-api, app.kubernetes.io/instance: "${schema.metadata.name}"}
+        spec:
+          replicas: 1
+          # The queue is a SQLite file: never run two of these.
+          strategy: {type: Recreate}
+          selector:
+            matchLabels: {app.kubernetes.io/name: yolo-api, app.kubernetes.io/instance: "${schema.metadata.name}"}
+          template:
+            metadata:
+              labels: {app.kubernetes.io/name: yolo-api, app.kubernetes.io/instance: "${schema.metadata.name}"}
+            spec:
+              automountServiceAccountToken: false
+              securityContext:
+                runAsNonRoot: true
+                fsGroup: 10001
+                seccompProfile: {type: RuntimeDefault}
+              containers:
+                - name: api
+                  image: ${schema.spec.image}
+                  ports: [{name: http, containerPort: 8000}]
+                  env:
+                    - {name: MODEL, value: "${schema.spec.model}"}
+                    - {name: DEVICE, value: "${schema.spec.gpus > 0 ? '0' : 'cpu'}"}
+                    - {name: BASE_PATH, value: "${schema.spec.ingress.path}"}
+                    - {name: DATA_DIR, value: /data}
+                  startupProbe:
+                    httpGet: {path: /healthz, port: http}
+                    periodSeconds: 1
+                    failureThreshold: 60
+                  readinessProbe:
+                    httpGet: {path: /healthz, port: http}
+                  livenessProbe:
+                    httpGet: {path: /healthz, port: http}
+                    periodSeconds: 20
+                    timeoutSeconds: 5
+                  # Keep serving until the ingress has stopped routing to this pod.
+                  lifecycle: {preStop: {sleep: {seconds: 5}}}
+                  resources:
+                    requests: {cpu: 50m, memory: 128Mi}
+                    limits: {memory: 1Gi}
+                  securityContext:
+                    allowPrivilegeEscalation: false
+                    readOnlyRootFilesystem: true
+                    capabilities: {drop: [ALL]}
+                  volumeMounts:
+                    - {name: data, mountPath: /data}
+                    - {name: tmp, mountPath: /tmp}
+              volumes:
+                - name: data
+                  persistentVolumeClaim: {claimName: "${data.metadata.name}"}
+                - name: tmp
+                  emptyDir: {sizeLimit: 1Gi}
+    - id: service
+      template:
+        apiVersion: v1
+        kind: Service
+        metadata:
+          name: ${schema.metadata.name}
+          namespace: ${schema.metadata.namespace}
+        spec:
+          selector: {app.kubernetes.io/name: yolo-api, app.kubernetes.io/instance: "${schema.metadata.name}"}
+          ports: [{name: http, port: 80, targetPort: http}]
+    # The worker: runs the jobs on the GPU, and only while there are any.
     - id: deployment
-      # Also true at 0 replicas. KEDA owns spec.replicas, so the template leaves it out.
+      # Does not wait for pods: a worker that is Pending because other services fill the
+      # GPU memory is normal. KEDA owns spec.replicas, so the template leaves it out.
       readyWhen:
         - ${deployment.status.?observedGeneration.orValue(0) == deployment.metadata.generation}
-        - ${deployment.status.?updatedReplicas.orValue(0) == deployment.spec.replicas}
-        - ${deployment.status.?availableReplicas.orValue(0) == deployment.spec.replicas}
       template:
         apiVersion: apps/v1
         kind: Deployment
@@ -59,25 +144,22 @@ spec:
               containers:
                 - name: yolo
                   image: ${schema.spec.image}
-                  ports: [{name: http, containerPort: 8000}]
+                  command: [python, worker.py]
                   env:
                     - {name: MODEL, value: "${schema.spec.model}"}
                     - {name: DEVICE, value: "${schema.spec.gpus > 0 ? '0' : 'cpu'}"}
                     - {name: VRAM_GIB, value: "${string(schema.spec.vramGib)}"}
-                    - {name: BASE_PATH, value: "${schema.spec.ingress.path}"}
+                    - {name: API_URL, value: "http://${service.metadata.name}"}
                   # Loading PyTorch and warming up the model takes a while.
                   startupProbe:
-                    httpGet: {path: /healthz, port: http}
+                    exec: {command: [test, -f, /tmp/alive]}
                     periodSeconds: 5
                     failureThreshold: 60
-                  readinessProbe:
-                    httpGet: {path: /healthz, port: http}
+                  # The worker touches the file before each job. A job takes seconds.
                   livenessProbe:
-                    httpGet: {path: /healthz, port: http}
+                    exec: {command: [sh, -c, "test -n \"$(find /tmp/alive -mmin -3)\""]}
                     periodSeconds: 20
                     timeoutSeconds: 5
-                  # Keep serving until the ingress has stopped routing to this pod.
-                  lifecycle: {preStop: {sleep: {seconds: 5}}}
                   resources:
                     requests: {cpu: 500m, memory: 1Gi}
                     limits:
@@ -93,32 +175,6 @@ spec:
               volumes:
                 - name: tmp
                   emptyDir: {sizeLimit: 1Gi}
-    - id: service
-      template:
-        apiVersion: v1
-        kind: Service
-        metadata:
-          name: ${schema.metadata.name}
-          namespace: ${schema.metadata.namespace}
-        spec:
-          selector: {app.kubernetes.io/name: yolo, app.kubernetes.io/instance: "${schema.metadata.name}"}
-          ports: [{name: http, port: 80, targetPort: http}]
-    # Requests go Ingress -> KEDA interceptor -> Service. The interceptor holds them
-    # while a pod starts.
-    - id: route
-      template:
-        apiVersion: http.keda.sh/v1beta1
-        kind: InterceptorRoute
-        metadata:
-          name: ${schema.metadata.name}
-          namespace: ${schema.metadata.namespace}
-        spec:
-          rules:
-            - hosts: ["${schema.spec.ingress.host}"]
-              paths: [{value: "${schema.spec.ingress.path}"}]
-          target: {service: "${service.metadata.name}", portName: http}
-          scalingMetric:
-            requestRate: {targetValue: 1000, window: "${schema.spec.idleTimeout}", granularity: 10s}
     - id: scaler
       template:
         apiVersion: keda.sh/v1alpha1
@@ -130,14 +186,15 @@ spec:
           scaleTargetRef: {name: "${deployment.metadata.name}"}
           minReplicaCount: 0
           maxReplicaCount: ${schema.spec.replicas}
-          pollingInterval: 15
-          cooldownPeriod: 30
+          pollingInterval: 3
+          cooldownPeriod: ${duration(schema.spec.idleTimeout).getSeconds()}
           triggers:
-            - type: external-push
+            - type: metrics-api
               metadata:
-                scalerAddress: keda-add-ons-http-external-scaler.keda:9090
-                interceptorRoute: ${route.metadata.name}
-    # In the keda namespace, because an Ingress can only name a Service next to it.
+                url: http://${service.metadata.name}.${schema.metadata.namespace}/internal/queue
+                valueLocation: pending
+                # Queued and running jobs per worker, if more than one may run.
+                targetValue: "20"
     - id: ingress
       includeWhen:
         - ${schema.spec.ingress.enabled}
@@ -145,8 +202,8 @@ spec:
         apiVersion: networking.k8s.io/v1
         kind: Ingress
         metadata:
-          name: ${schema.metadata.namespace + "-" + schema.metadata.name}
-          namespace: keda
+          name: ${schema.metadata.name}
+          namespace: ${schema.metadata.namespace}
         spec:
           ingressClassName: ${schema.spec.ingress.className}
           rules:
@@ -157,5 +214,5 @@ spec:
                     pathType: Prefix
                     backend:
                       service:
-                        name: keda-add-ons-http-interceptor-proxy
-                        port: {number: 8080}
+                        name: ${service.metadata.name}
+                        port: {name: http}
