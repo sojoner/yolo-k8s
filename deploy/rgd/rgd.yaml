@@ -10,6 +10,7 @@ spec:
       model: string | default="yolo26n" enum="yolo26n,yolo26s,yolo26m" description="Weights to load, all are in the image"
       replicas: integer | default=1 minimum=1 maximum=8
       gpus: integer | default=1 minimum=0 maximum=1 description="Time-sliced GPU shares per pod, 0 runs on the CPU"
+      vramGib: integer | default=1 minimum=1 maximum=15 description="GPU memory to reserve per pod, every model peaks below 600 MiB"
       runtimeClassName: string | default="nvidia"
       memory: string | default="6Gi" description="Memory limit per pod"
       ingress:
@@ -77,6 +78,8 @@ spec:
                     limits:
                       memory: ${schema.spec.memory}
                       nvidia.com/gpu: ${string(schema.spec.gpus)}
+                      # Counts against the GPU memory budget set in homelab-gitops.
+                      homelab.dev/vram-gib: "${schema.spec.gpus > 0 ? string(schema.spec.vramGib) : '0'}"
                   securityContext:
                     allowPrivilegeEscalation: false
                     readOnlyRootFilesystem: true

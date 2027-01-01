@@ -20,6 +20,12 @@ Flux on the Mac mini deploys it to bm4080.
 `/yolo/info` shows version, model and device. `/yolo/docs` has an upload form.
 There is no authentication: expose it on the tailnet only.
 
+## GPU memory
+
+Each pod reserves 1 GiB of `homelab.dev/vram-gib` (`vramGib`), the budget defined
+in homelab-gitops. YOLO is always on. An update briefly needs a second GiB,
+because the new pod starts before the old one stops.
+
 ## Release
 
 Tags are the YOLO release plus a build number. Pushing one publishes
