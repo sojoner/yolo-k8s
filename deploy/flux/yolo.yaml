@@ -32,6 +32,13 @@ spec:
   sourceRef: {kind: GitRepository, name: yolo-k8s}
   path: ./deploy/app
   kubeConfig: {secretRef: {name: bm4080-kubeconfig}}
+  # Without this, Flux calls a new YoloService healthy before kro has set a status.
+  healthCheckExprs:
+    - apiVersion: kro.run/v1alpha1
+      kind: YoloService
+      current: >-
+        has(status.conditions) && status.conditions.exists(c, c.type == 'Ready' &&
+        c.status == 'True' && c.observedGeneration == metadata.generation)
 ---
 # Keeps the objects in this folder in sync after the first manual apply.
 apiVersion: kustomize.toolkit.fluxcd.io/v1
