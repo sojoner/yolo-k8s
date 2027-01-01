@@ -10,8 +10,7 @@ Flux on the Mac mini deploys it to bm4080.
 | `Dockerfile`, `app/` | Image: YOLO built from its release tag, weights n/s/m for each task, FastAPI |
 | `deploy/rgd` | kro ResourceGraphDefinition `YoloService` |
 | `deploy/app` | Namespace and the `yolo` instance |
-| `deploy/flux` | Flux objects for the Mac mini cluster, including Traefik for bm4080 |
-| `scripts` | Gateway that publishes the ingress on bm4080's Tailscale IP |
+| `deploy/flux` | Flux objects for the Mac mini cluster |
 
 ## API
 
@@ -77,17 +76,12 @@ image is published. Flux deploys `main` within a minute or so. The model size is
 
 ## Connect to Flux
 
-Everything is in this repository; homelab-gitops needs no change. It provides
-Flux, kro, KEDA and the `bm4080-kubeconfig` secret. This repository and its GHCR
-package must be public, or Flux and bm4080 need credentials for them.
+homelab-gitops lists this repository in `clusters/mac-mini/services.yaml`, so Flux
+connects it without a manual step. Flux then keeps `deploy/flux` in sync.
 
-Once, on the Mac mini cluster. Flux keeps the folder in sync from then on:
-
-    kubectl --context kind-ctrl apply -k deploy/flux
-
-Once, on bm4080, to publish Traefik as port 80 on the tailnet:
-
-    scripts/bm4080-ingress-gateway.sh
+homelab-gitops also provides kro, KEDA, Traefik, the port 80 gateway on bm4080 and the
+`bm4080-kubeconfig` secret. This repository and its GHCR package must be public, or
+Flux and bm4080 need credentials for them.
 
 ## Test without a GPU
 
