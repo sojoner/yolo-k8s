@@ -8,17 +8,19 @@ spec:
     spec:
       image: string | required=true description="Image built from this repository"
       model: string | default="yolo26n" enum="yolo26n,yolo26s,yolo26m" description="Weights to load, all are in the image"
-      replicas: integer | default=1 minimum=1 maximum=8
+      replicas: integer | default=1 minimum=1 maximum=8 description="Most pods to run at once, none run while idle"
       gpus: integer | default=1 minimum=0 maximum=1 description="Time-sliced GPU shares per pod, 0 runs on the CPU"
       vramGib: integer | default=1 minimum=1 maximum=15 description="GPU memory to reserve per pod, every model peaks below 600 MiB"
       runtimeClassName: string | default="nvidia"
       memory: string | default="6Gi" description="Memory limit per pod"
+      idleTimeout: string | default="10m" pattern="^[0-9]+m$" description="Stop and free the GPU this long after the last request. Must be longer than a cold start"
       ingress:
         enabled: boolean | default=true
         className: string | default="traefik"
         host: string | default="bm4080.taildf7067.ts.net"
         path: string | default="/yolo" pattern="^/[a-z0-9-]+$"
     status:
+      # 0 while idle; the next request starts a pod.
       availableReplicas: ${deployment.status.?availableReplicas.orValue(0)}
     additionalPrinterColumns:
       - {name: Model, type: string, jsonPath: .spec.model}
@@ -28,6 +30,7 @@ spec:
       - {name: Path, type: string, jsonPath: .spec.ingress.path}
   resources:
     - id: deployment
+      # Also true at 0 replicas. KEDA owns spec.replicas, so the template leaves it out.
       readyWhen:
         - ${deployment.status.?observedGeneration.orValue(0) == deployment.metadata.generation}
         - ${deployment.status.?updatedReplicas.orValue(0) == deployment.spec.replicas}
@@ -40,7 +43,8 @@ spec:
           namespace: ${schema.metadata.namespace}
           labels: {app.kubernetes.io/name: yolo, app.kubernetes.io/instance: "${schema.metadata.name}"}
         spec:
-          replicas: ${schema.spec.replicas}
+          # Free the GPU memory of the old pod before the new one starts.
+          strategy: {type: RollingUpdate, rollingUpdate: {maxSurge: 0, maxUnavailable: 1}}
           selector:
             matchLabels: {app.kubernetes.io/name: yolo, app.kubernetes.io/instance: "${schema.metadata.name}"}
           template:
@@ -98,6 +102,41 @@ spec:
         spec:
           selector: {app.kubernetes.io/name: yolo, app.kubernetes.io/instance: "${schema.metadata.name}"}
           ports: [{name: http, port: 80, targetPort: http}]
+    # Requests go Ingress -> KEDA interceptor -> Service. The interceptor holds them
+    # while a pod starts.
+    - id: route
+      template:
+        apiVersion: http.keda.sh/v1beta1
+        kind: InterceptorRoute
+        metadata:
+          name: ${schema.metadata.name}
+          namespace: ${schema.metadata.namespace}
+        spec:
+          rules:
+            - hosts: ["${schema.spec.ingress.host}"]
+              paths: [{value: "${schema.spec.ingress.path}"}]
+          target: {service: "${service.metadata.name}", portName: http}
+          scalingMetric:
+            requestRate: {targetValue: 1000, window: "${schema.spec.idleTimeout}", granularity: 10s}
+    - id: scaler
+      template:
+        apiVersion: keda.sh/v1alpha1
+        kind: ScaledObject
+        metadata:
+          name: ${schema.metadata.name}
+          namespace: ${schema.metadata.namespace}
+        spec:
+          scaleTargetRef: {name: "${deployment.metadata.name}"}
+          minReplicaCount: 0
+          maxReplicaCount: ${schema.spec.replicas}
+          pollingInterval: 15
+          cooldownPeriod: 30
+          triggers:
+            - type: external-push
+              metadata:
+                scalerAddress: keda-add-ons-http-external-scaler.keda:9090
+                interceptorRoute: ${route.metadata.name}
+    # In the keda namespace, because an Ingress can only name a Service next to it.
     - id: ingress
       includeWhen:
         - ${schema.spec.ingress.enabled}
@@ -105,8 +144,8 @@ spec:
         apiVersion: networking.k8s.io/v1
         kind: Ingress
         metadata:
-          name: ${schema.metadata.name}
-          namespace: ${schema.metadata.namespace}
+          name: ${schema.metadata.namespace + "-" + schema.metadata.name}
+          namespace: keda
         spec:
           ingressClassName: ${schema.spec.ingress.className}
           rules:
@@ -117,5 +156,5 @@ spec:
                     pathType: Prefix
                     backend:
                       service:
-                        name: ${service.metadata.name}
-                        port: {name: http}
+                        name: keda-add-ons-http-interceptor-proxy
+                        port: {number: 8080}

@@ -15,7 +15,7 @@ spec:
   prune: true
   wait: true
   timeout: 5m
-  dependsOn: [{name: kro}]
+  dependsOn: [{name: kro}, {name: keda}, {name: gpu-budget}]
   sourceRef: {kind: GitRepository, name: yolo-k8s}
   path: ./deploy/rgd
   kubeConfig: {secretRef: {name: bm4080-kubeconfig}}
