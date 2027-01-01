@@ -2,5 +2,5 @@ apiVersion: kro.run/v1alpha1
 kind: YoloService
 metadata: {name: yolo, namespace: yolo}
 spec:
-  image: ghcr.io/sojoner/yolo-k8s:v8.4.271-1
+  image: ghcr.io/sojoner/yolo-k8s:v8.4.271-2
   model: yolo26n
