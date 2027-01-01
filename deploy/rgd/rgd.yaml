@@ -70,6 +70,8 @@ spec:
                     httpGet: {path: /healthz, port: http}
                     periodSeconds: 20
                     timeoutSeconds: 5
+                  # Keep serving until the ingress has stopped routing to this pod.
+                  lifecycle: {preStop: {sleep: {seconds: 5}}}
                   resources:
                     requests: {cpu: 500m, memory: 1Gi}
                     limits:
